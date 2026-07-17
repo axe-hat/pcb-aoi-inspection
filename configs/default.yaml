@@ -1,0 +1,16 @@
+# Defaults for dataset generation and training.
+dataset:
+  count: 500
+  seed: 0
+  defect_free_ratio: 0.4
+  split: [0.8, 0.1, 0.1]
+
+train:
+  model: yolov8n.pt
+  epochs: 50
+  imgsz: 512
+  batch: 16
+
+inference:
+  conf: 0.35
+  gpio_pin: 7

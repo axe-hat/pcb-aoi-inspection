@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# generated data and training artifacts
+dataset/
+datasets/
+runs/
+*.pt
+audit.jsonl
+model_path.txt
+
+# notebook checkpoints
+.ipynb_checkpoints/
+
+.DS_Store
