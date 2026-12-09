@@ -116,7 +116,8 @@ numbers instead of hand-copied ones:
 }
 ```
 
-Batch inspect a folder and print the yield summary:
+Batch inspect a folder (`.png`, `.jpg`, `.jpeg`, `.bmp`, any case) and print the yield summary.
+A missing or empty folder is rejected before the model loads:
 
 ```bash
 pcb-aoi-inspect --model runs/aoi/weights/best.pt \

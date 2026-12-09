@@ -29,10 +29,24 @@ def decide_verdict(detections: list[Detection], conf_threshold: float = 0.35) ->
     return "FAIL" if any(d.confidence >= conf_threshold for d in detections) else "PASS"
 
 
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp")
+
+
+def collect_images(folder: str | Path) -> list[Path]:
+    """Board images in a folder, any case of extension, in a stable order."""
+    return sorted(p for p in Path(folder).iterdir()
+                  if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
+
+
 class Inspector:
-    def __init__(self, model_path: str, conf: float = 0.35):
-        from ultralytics import YOLO
-        self.model = YOLO(model_path)
+    def __init__(self, model_path: str | None = None, conf: float = 0.35, model=None):
+        """Load a YOLO weights file, or take an already-built model object."""
+        if model is None:
+            if not model_path:
+                raise ValueError("pass model_path or model")
+            from ultralytics import YOLO
+            model = YOLO(model_path)
+        self.model = model
         self.conf = conf
 
     def inspect(self, image) -> InspectionResult:
@@ -59,7 +73,7 @@ class Inspector:
         )
 
 
-def main(argv=None):
+def main(argv=None, model=None):
     from .audit import AuditLog, summarize
     from .gpio import SimulatedGpio
 
@@ -71,23 +85,31 @@ def main(argv=None):
     p.add_argument("--conf", type=float, default=0.35)
     args = p.parse_args(argv)
 
-    inspector = Inspector(args.model, conf=args.conf)
-    log = AuditLog(args.audit)
-    gpio = SimulatedGpio(logger=lambda m: None)
-
     if args.image:
         paths = [Path(args.image)]
+        if not paths[0].is_file():
+            p.error(f"image not found: {args.image}")
     elif args.batch:
-        paths = sorted(Path(args.batch).glob("*.png")) + sorted(Path(args.batch).glob("*.jpg"))
+        if not Path(args.batch).is_dir():
+            p.error(f"not a directory: {args.batch}")
+        paths = collect_images(args.batch)
+        if not paths:
+            p.error(f"no images ({', '.join(IMAGE_SUFFIXES)}) in {args.batch}")
     else:
         p.error("pass --image or --batch")
+
+    inspector = Inspector(args.model, conf=args.conf, model=model)
+    log = AuditLog(args.audit)
+    gpio = SimulatedGpio(logger=lambda m: None)
 
     for path in paths:
         res = inspector.inspect(str(path))
         (gpio.fail_board if res.verdict == "FAIL" else gpio.pass_board)()
         log.record(res, board_id=path.stem)
 
-    print(summarize(args.audit))
+    summary = summarize(args.audit)
+    print(summary)
+    return summary
 
 
 if __name__ == "__main__":

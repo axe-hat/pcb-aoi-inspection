@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from pcb_aoi.inference import Inspector, SimulatedGpio  # noqa: E402
+from pcb_aoi.inference import Inspector, SimulatedGpio, collect_images  # noqa: E402
 
 BOX_COLORS = {
     "missing_component": "#e53935",
@@ -85,7 +85,7 @@ def batch_view(inspector: Inspector):
     if not st.button("Run batch"):
         return
 
-    paths = sorted(Path(folder).glob("*.png"))[:limit]
+    paths = collect_images(folder)[:limit]
     if not paths:
         st.warning(f"no images in {folder}")
         return

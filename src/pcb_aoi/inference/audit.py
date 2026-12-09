@@ -33,7 +33,8 @@ def summarize(path: str | Path) -> dict:
     defect_tally: dict[str, int] = {}
     latencies: list[float] = []
 
-    for line in path.read_text().splitlines():
+    lines = path.read_text().splitlines() if path.exists() else []
+    for line in lines:
         if not line.strip():
             continue
         e = json.loads(line)
