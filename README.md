@@ -25,7 +25,7 @@ checkout with nothing but a seed.
 | id | class | what it looks like |
 |----|-------|--------------------|
 | 0 | `missing_component` | land pattern present, no part placed |
-| 1 | `misaligned_component` | part rotated / shifted off its pads |
+| 1 | `misaligned_component` | part tilted 4–15° or shifted 4–6 px off its pads; the label follows the part |
 | 2 | `solder_bridge` | solder blob shorting two adjacent pins |
 | 3 | `wrong_polarity` | pin-1 marker on the wrong corner |
 
@@ -166,9 +166,10 @@ tally) that the dashboard and the CLI both read.
 
 ## Reproducibility
 
-Every board comes from `numpy.random.default_rng(seed)`, so the same seed always
-produces the same board, the same defects, and the same labels. Regenerating a
-dataset is deterministic; there is no hidden state to carry between runs. The
+Board `i` of a dataset comes from `numpy.random.default_rng((seed, i))`, so the same
+seed always produces the same boards, the same defects, and the same labels, and two
+datasets with different seeds share no boards. Rebuilding into the same folder replaces
+the boards of the previous run. The
 defect class is sampled first and then assigned to a component that can host it,
 which keeps the four classes roughly balanced regardless of how many resistors
 sit on a board.

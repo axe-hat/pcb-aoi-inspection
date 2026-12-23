@@ -7,6 +7,8 @@ dataset writer turns into YOLO labels.
 """
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -39,7 +41,8 @@ class BoardGenerator:
     def __init__(self, cfg: GenConfig | None = None):
         self.cfg = cfg or GenConfig()
 
-    def sample(self, seed: int) -> tuple[Image.Image, list[Label]]:
+    def sample(self, seed: int | Sequence[int]) -> tuple[Image.Image, list[Label]]:
+        """Draw one board. A sequence such as (dataset_seed, index) is a valid seed."""
         rng = np.random.default_rng(seed)
         img = self._substrate(rng)
         draw = ImageDraw.Draw(img)
@@ -146,9 +149,9 @@ class BoardGenerator:
         self._qfp_pads(draw, x, y, w, h)
 
         wrong_pol = defect == CLASS_IDS["wrong_polarity"]
-        angle = int(rng.integers(-15, 16)) if defect == CLASS_IDS["misaligned_component"] else 0
-        shift = (int(rng.integers(-6, 7)), int(rng.integers(-6, 7))) \
-            if defect == CLASS_IDS["misaligned_component"] else (0, 0)
+        angle, shift = 0, (0, 0)
+        if defect == CLASS_IDS["misaligned_component"]:
+            angle, shift = self._misalignment(rng)
 
         chip = Image.new("RGBA", (w + 40, h + 40), (0, 0, 0, 0))
         cd = ImageDraw.Draw(chip)
@@ -175,9 +178,21 @@ class BoardGenerator:
         if defect == CLASS_IDS["solder_bridge"]:
             box = self._solder_bridge(draw, comp, rng)
             return Label(defect, _clip(box, c.width, c.height))
-        if defect in (CLASS_IDS["misaligned_component"], CLASS_IDS["wrong_polarity"]):
+        if defect == CLASS_IDS["misaligned_component"]:
+            # Label where the part actually ended up, not where it should be.
+            return Label(defect, _clip(_moved_box(comp, angle, shift), c.width, c.height))
+        if defect == CLASS_IDS["wrong_polarity"]:
             return Label(defect, _clip(comp.box, c.width, c.height))
         return None
+
+    def _misalignment(self, rng) -> tuple[int, tuple[int, int]]:
+        """A tilt and shift that is visibly off the pads (see GenConfig.min_tilt)."""
+        c = self.cfg
+        while True:
+            angle = int(rng.integers(-c.max_tilt, c.max_tilt + 1))
+            dx, dy = (int(v) for v in rng.integers(-c.max_shift, c.max_shift + 1, size=2))
+            if abs(angle) >= c.min_tilt or max(abs(dx), abs(dy)) >= c.min_shift:
+                return angle, (dx, dy)
 
     def _qfp_pads(self, draw, x, y, w, h) -> None:
         s = self.cfg.silver
@@ -206,6 +221,17 @@ class BoardGenerator:
             return Label(defect, _clip(comp.box, self.cfg.width, self.cfg.height))
         draw.rectangle([x + 8, y + 2, x + w - 8, y + h - 2], fill=(30, 30, 30))
         return None
+
+
+def _moved_box(comp: Component, angle: float, shift: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Bounding box of a component body after rotating it about its centre and shifting it."""
+    a = math.radians(abs(angle))
+    half_w = (comp.w * math.cos(a) + comp.h * math.sin(a)) / 2
+    half_h = (comp.w * math.sin(a) + comp.h * math.cos(a)) / 2
+    cx = comp.x + comp.w / 2 + shift[0]
+    cy = comp.y + comp.h / 2 + shift[1]
+    return (math.floor(cx - half_w), math.floor(cy - half_h),
+            math.ceil(cx + half_w), math.ceil(cy + half_h))
 
 
 def _clip(box, w, h) -> tuple[int, int, int, int]:
