@@ -1,4 +1,5 @@
-# Defaults for dataset generation and training.
+# Settings for the command-line tools: pass --config configs/default.yaml.
+# Each command reads its own section; flags on the command line win.
 dataset:
   count: 500
   seed: 0

@@ -86,6 +86,9 @@ Generate a dataset:
 pcb-aoi-gen --out dataset --count 500 --seed 0
 ```
 
+All three commands take `--config configs/default.yaml`: each reads its own section
+of the file, and flags on the command line win. An unknown key is an error.
+
 The writer lays out a standard YOLO tree and a `data.yaml` pointing at it:
 
 ```
@@ -101,8 +104,11 @@ Train:
 pcb-aoi-train --data dataset/data.yaml --model yolov8n.pt --epochs 50
 ```
 
-Training drops a `metrics.json` next to the run so downstream tooling reads real
-numbers instead of hand-copied ones:
+Weights go to `runs/aoi/weights/best.pt` (`--project`/`--name` change that). Flip
+augmentation is off, because mirroring a board turns a correct pin-1 corner into a
+wrong one. Training drops a `metrics.json` next to the run so downstream tooling reads real
+numbers instead of hand-copied ones. They are measured on the test split, which
+neither training nor the choice of `best.pt` has seen:
 
 ```json
 {

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from ..settings import parse_with_config
 from .config import GenConfig, CLASS_NAMES
 from .generator import BoardGenerator, Label
 
@@ -94,10 +95,16 @@ def main(argv=None):
     p.add_argument("--count", type=int, default=500)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--defect-free-ratio", type=float, default=0.4)
-    args = p.parse_args(argv)
+    p.add_argument("--split", type=float, nargs=3, default=(0.8, 0.1, 0.1),
+                   metavar=("TRAIN", "VAL", "TEST"), help="shares that add up to 1")
+    args = parse_with_config(p, "dataset", argv)
 
-    cfg = GenConfig(defect_free_ratio=args.defect_free_ratio)
-    yaml_path = build_dataset(args.out, count=args.count, seed=args.seed, cfg=cfg)
+    try:
+        cfg = GenConfig(defect_free_ratio=args.defect_free_ratio)
+        yaml_path = build_dataset(args.out, count=args.count, split=args.split,
+                                  seed=args.seed, cfg=cfg)
+    except ValueError as exc:
+        p.error(str(exc))
     print(f"dataset ready: {yaml_path}")
 
 
