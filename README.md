@@ -123,7 +123,9 @@ neither training nor the choice of `best.pt` has seen:
 ```
 
 Batch inspect a folder (`.png`, `.jpg`, `.jpeg`, `.bmp`, any case) and print the yield summary.
-A missing or empty folder is rejected before the model loads:
+A missing or empty folder is rejected before the model loads. An image that can't be
+read is logged as `ERROR`, fires the reject line and counts against the yield; the rest
+of the batch carries on. `--strict` exits with 1 unless every board passed:
 
 ```bash
 pcb-aoi-inspect --model runs/aoi/weights/best.pt \
@@ -147,7 +149,8 @@ streamlit run src/pcb_aoi/dashboard/app.py -- --model runs/aoi/weights/best.pt
 ## Verdict logic
 
 A board **fails** if any detection clears the confidence threshold (default
-`0.35`); otherwise it **passes**. The rule lives in a pure function so it is
+`0.35`); otherwise it **passes**. Only a pass releases the board: one that couldn't be
+inspected (`ERROR`) is rejected too. The rule lives in a pure function so it is
 trivial to test and to reason about:
 
 ```python
@@ -159,16 +162,16 @@ def decide_verdict(detections, conf_threshold=0.35):
 
 `inference/gpio.py` exposes a small backend interface. `SimulatedGpio` records
 the reject line state (LOW on pass, HIGH on fail) so the pipeline runs anywhere;
-`RaspberryPiGpio` drives a real BCM pin when `RPi.GPIO` is available. Swapping
-one for the other is the only change needed to move from a laptop to a Pi wired
-to a reject arm.
+`RaspberryPiGpio` drives a real BCM pin when `RPi.GPIO` is available. To move from a
+laptop to a Pi wired to a reject arm, add `--gpio raspberrypi --gpio-pin 7`. The Pi
+backend is tested against a stand-in `RPi.GPIO`, not on real hardware.
 
 ## Audit trail
 
-Every inspected board is appended to a JSON-lines log — board id, timestamp,
+Every inspected board is appended to a JSON-lines log — run id, board id, timestamp,
 verdict, and every detection with its box and confidence. `summarize()` folds the
-log into a yield report (pass/fail counts, yield %, average latency, and a defect
-tally) that the dashboard and the CLI both read.
+log into a yield report (pass/fail/error counts, yield %, average latency, and a defect
+tally), over the whole log or a single run; the CLI prints the run it just did.
 
 ## Reproducibility
 
