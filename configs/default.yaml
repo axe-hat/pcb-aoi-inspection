@@ -12,6 +12,10 @@ train:
   imgsz: 512
   batch: 16
 
+evaluation:
+  split: test
+  conf: 0.35
+
 inference:
   conf: 0.35
   gpio_pin: 7

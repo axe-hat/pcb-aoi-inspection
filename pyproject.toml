@@ -23,6 +23,7 @@ dev = ["pytest>=7.4"]
 [project.scripts]
 pcb-aoi-gen = "pcb_aoi.synth.dataset:main"
 pcb-aoi-train = "pcb_aoi.train.train:main"
+pcb-aoi-eval = "pcb_aoi.evaluation:main"
 pcb-aoi-inspect = "pcb_aoi.inference.inspector:main"
 
 [tool.setuptools.packages.find]
