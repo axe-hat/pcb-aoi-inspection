@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from pcb_aoi.inference import Inspector, SimulatedGpio, collect_images  # noqa: E402
+from pcb_aoi.inference.inspector import load_model  # noqa: E402
 
 BOX_COLORS = {
     "missing_component": "#e53935",
@@ -30,18 +31,20 @@ BOX_COLORS = {
 
 
 def resolve_model_path() -> str | None:
-    if "--model" in sys.argv:
+    if "--model" in sys.argv[:-1]:
         return sys.argv[sys.argv.index("--model") + 1]
     if os.environ.get("MODEL_PATH"):
         return os.environ["MODEL_PATH"]
     if Path("model_path.txt").exists():
-        return Path("model_path.txt").read_text().strip()
+        return Path("model_path.txt").read_text(encoding="utf-8").strip()
     return None
 
 
 @st.cache_resource
-def load_inspector(path: str, conf: float) -> Inspector:
-    return Inspector(path, conf=conf)
+def cached_model(path: str, modified: float):
+    """One copy of the weights per file version. The threshold isn't part of the key:
+    it used to be, so every move of the slider loaded the model again."""
+    return load_model(path)
 
 
 def draw_boxes(image: Image.Image, detections) -> Image.Image:
@@ -57,18 +60,22 @@ def draw_boxes(image: Image.Image, detections) -> Image.Image:
 
 def single_view(inspector: Inspector):
     st.subheader("Single board")
-    up = st.file_uploader("Board image", type=["png", "jpg", "jpeg"])
+    up = st.file_uploader("Board image", type=["png", "jpg", "jpeg", "bmp"])
     if not up:
         return
-    image = Image.open(io.BytesIO(up.read())).convert("RGB")
+    try:
+        image = Image.open(io.BytesIO(up.getvalue())).convert("RGB")
+    except OSError:
+        st.error("REJECT — this file isn't a readable image")
+        return
     res = inspector.inspect(image)
 
     gpio = SimulatedGpio()
     (gpio.fail_board if res.verdict == "FAIL" else gpio.pass_board)()
 
     left, right = st.columns(2)
-    left.image(image, caption="input", use_container_width=True)
-    right.image(draw_boxes(image, res.detections), caption="inspected", use_container_width=True)
+    left.image(image, caption="input", width="stretch")
+    right.image(draw_boxes(image, res.detections), caption="inspected", width="stretch")
 
     if res.verdict == "PASS":
         st.success(f"PASS — no defects — {res.latency_ms} ms — GPIO {gpio.state}")
@@ -85,29 +92,31 @@ def batch_view(inspector: Inspector):
     if not st.button("Run batch"):
         return
 
-    paths = collect_images(folder)[:limit]
+    paths = collect_images(folder)[:limit] if Path(folder).is_dir() else []
     if not paths:
         st.warning(f"no images in {folder}")
         return
 
-    passed = 0
-    tally: Counter = Counter()
-    latencies = []
-    for path in paths:
-        res = inspector.inspect(str(path))
-        latencies.append(res.latency_ms)
-        if res.verdict == "PASS":
-            passed += 1
-        for det in res.detections:
-            tally[det.name] += 1
+    results = [(path, inspector.inspect_file(path)) for path in paths]
+    verdicts = Counter(res.verdict for _, res in results)
+    tally = Counter(det.name for _, res in results for det in res.detections)
+    latencies = [res.latency_ms for _, res in results if res.verdict != "ERROR"]
 
-    n = len(paths)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Boards", n)
-    c2.metric("Pass", passed)
-    c3.metric("Fail", n - passed)
-    c4.metric("Yield", f"{passed / n:.0%}")
-    st.caption(f"avg latency {sum(latencies) / n:.1f} ms")
+    n = len(results)
+    columns = st.columns(5)
+    columns[0].metric("Boards", n)
+    columns[1].metric("Pass", verdicts["PASS"])
+    columns[2].metric("Fail", verdicts["FAIL"])
+    columns[3].metric("Unreadable", verdicts["ERROR"])
+    columns[4].metric("Yield", f"{verdicts['PASS'] / n:.0%}")
+    if latencies:
+        st.caption(f"avg latency {sum(latencies) / len(latencies):.1f} ms")
+
+    st.dataframe(
+        [{"board": path.stem, "verdict": res.verdict,
+          "defects": res.error or ", ".join(f"{d.name} {d.confidence:.0%}" for d in res.detections)}
+         for path, res in results],
+        width="stretch", hide_index=True)
 
     if tally:
         st.bar_chart({k: v for k, v in tally.most_common()})
@@ -123,7 +132,7 @@ def main():
         st.stop()
 
     conf = st.sidebar.slider("Confidence", 0.10, 0.90, 0.35, 0.05)
-    inspector = load_inspector(model_path, conf)
+    inspector = Inspector(model=cached_model(model_path, Path(model_path).stat().st_mtime), conf=conf)
 
     tab = st.sidebar.radio("View", ["Single", "Batch"])
     if tab == "Single":
@@ -132,4 +141,5 @@ def main():
         batch_view(inspector)
 
 
-main()
+if __name__ == "__main__":
+    main()

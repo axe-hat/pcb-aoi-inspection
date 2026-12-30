@@ -1,8 +1,7 @@
 import numpy as np
 import pytest
 
-from pcb_aoi.synth import BoardGenerator, GenConfig, CLASS_NAMES
-from pcb_aoi.synth import CLASS_IDS
+from pcb_aoi.synth import CLASS_IDS, CLASS_NAMES, BoardGenerator, GenConfig
 from pcb_aoi.synth.dataset import _to_yolo, build_dataset, split_bounds
 from pcb_aoi.synth.generator import Component, _moved_box
 
@@ -12,7 +11,7 @@ def test_same_seed_is_reproducible():
     img_a, labels_a = gen.sample(seed=123)
     img_b, labels_b = gen.sample(seed=123)
     assert np.array_equal(np.array(img_a), np.array(img_b))
-    assert [(l.cls, l.box) for l in labels_a] == [(l.cls, l.box) for l in labels_b]
+    assert [(lab.cls, lab.box) for lab in labels_a] == [(lab.cls, lab.box) for lab in labels_b]
 
 
 def test_different_seed_differs():
@@ -81,7 +80,7 @@ def test_misaligned_label_encloses_the_drawn_chip_body():
     checked = 0
     for seed in range(120):
         img, labels = gen.sample(seed)
-        for lab in (l for l in labels if l.cls == CLASS_IDS["misaligned_component"]):
+        for lab in (x for x in labels if x.cls == CLASS_IDS["misaligned_component"]):
             x1, y1, x2, y2 = lab.box
             # The chip body is the only large near-black area; it must sit inside
             # the box and reach close to all four of its sides.

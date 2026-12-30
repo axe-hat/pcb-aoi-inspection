@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .config import GenConfig, CLASS_IDS
+from .config import CLASS_IDS, GenConfig
 
 
 @dataclass

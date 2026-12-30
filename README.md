@@ -55,8 +55,10 @@ src/pcb_aoi/
   synth/       procedural board generator + YOLO dataset writer
   train/       ultralytics training wrapper, writes metrics.json
   inference/   inspector, verdict logic, GPIO reject signal, audit log
+  evaluation.py  escape and false-reject rates, threshold picking
+  settings.py    --config support for every command
   dashboard/   streamlit app (single + batch views)
-tests/         pytest suite (generator, verdict, audit)
+tests/         pytest suite, with a stand-in detector (no weights needed)
 configs/       generation and training defaults
 ```
 
@@ -76,6 +78,7 @@ Installing the package puts three console scripts on your path:
 |---------|------|
 | `pcb-aoi-gen` | generate a YOLO dataset from the procedural generator |
 | `pcb-aoi-train` | train the detector and write `metrics.json` |
+| `pcb-aoi-eval` | score it per board: escapes and false rejects |
 | `pcb-aoi-inspect` | inspect a board or folder, log verdicts, print the yield |
 
 ## Usage
@@ -101,7 +104,7 @@ dataset/
 Train:
 
 ```bash
-pcb-aoi-train --data dataset/data.yaml --model yolov8n.pt --epochs 50
+pcb-aoi-train --config configs/default.yaml --data dataset/data.yaml
 ```
 
 Weights go to `runs/aoi/weights/best.pt` (`--project`/`--name` change that). Flip
@@ -113,14 +116,30 @@ neither training nor the choice of `best.pt` has seen:
 ```json
 {
   "model": "yolov8n.pt",
-  "epochs": 60,
-  "imgsz": 256,
-  "map50": 0.995,
-  "map50_95": 0.88,
-  "speed_ms": { "preprocess": 0.19, "inference": 20.7, "postprocess": 0.13 },
+  "epochs": 25,
+  "imgsz": 384,
+  "seed": 0,
+  "split": "test",
+  "map50": 1.0,
+  "map50_95": 0.9397,
+  "speed_ms": { "preprocess": 0.432, "inference": 24.888, "loss": 0.0, "postprocess": 0.327 },
   "weights": "runs/aoi/weights/best.pt"
 }
 ```
+
+(400 boards, `--epochs 25 --imgsz 384`, on a laptop CPU.)
+
+Evaluate. mAP scores boxes; a line cares how many bad boards get through (escapes) and
+how many good ones are thrown out (false rejects). `--tune` picks the confidence
+threshold on the val split, and the report is always on a different split:
+
+```bash
+pcb-aoi-eval --model runs/aoi/weights/best.pt --data dataset/data.yaml --tune --out eval.json
+```
+
+The model above, on its 40 test boards: threshold 0.45, 0 of 26 defective boards
+escaped and 0 of 14 good boards were rejected. `--max-escape-rate 0.01` turns this into
+a release gate (exit code 1 when exceeded).
 
 Batch inspect a folder (`.png`, `.jpg`, `.jpeg`, `.bmp`, any case) and print the yield summary.
 A missing or empty folder is rejected before the model loads. An image that can't be
@@ -134,10 +153,20 @@ pcb-aoi-inspect --model runs/aoi/weights/best.pt \
 ```
 
 ```
-{'total': 24, 'pass': 12, 'fail': 12, 'yield_pct': 50.0,
- 'avg_latency_ms': 49.1,
- 'defects': {'solder_bridge': 6, 'missing_component': 5,
-             'misaligned_component': 4, 'wrong_polarity': 2}}
+{
+  "total": 40,
+  "pass": 14,
+  "fail": 26,
+  "error": 0,
+  "yield_pct": 35.0,
+  "avg_latency_ms": 55.41,
+  "defects": {
+    "misaligned_component": 11,
+    "missing_component": 11,
+    "solder_bridge": 11,
+    "wrong_polarity": 8
+  }
+}
 ```
 
 Dashboard:
@@ -145,6 +174,8 @@ Dashboard:
 ```bash
 streamlit run src/pcb_aoi/dashboard/app.py -- --model runs/aoi/weights/best.pt
 ```
+
+Single boards by upload, or a whole folder with a per-board table.
 
 ## Verdict logic
 
@@ -189,14 +220,21 @@ sit on a board.
 pytest
 ```
 
-The suite covers the generator (reproducibility, valid classes and boxes, clean
-boards, YOLO normalisation, dataset layout) and the inference side (verdict logic,
-GPIO state, audit round-trip and yield math).
+The suite needs no weights or GPU: a stand-in detector returns the generator's own
+labels, and everything around it runs for real, including the CLI, the Raspberry Pi
+backend (stubbed library) and the Streamlit dashboard. To run the README's commands with
+a model that is really trained (about a minute or two on a CPU, downloads `yolov8n.pt`):
+
+```bash
+PCB_REAL_E2E=1 pytest tests/test_real_model.py
+```
+
+CI runs both, plus `ruff check .`.
 
 ## Caveats
 
 - Metrics come from synthetic boards where defects are drawn deterministically,
-  so a detector can separate them cleanly (mAP50 ≈ 0.99 after 60 epochs on a
+  so a detector can separate them cleanly (mAP50 1.0 after 25 epochs on a
   small set). Numbers are honest for this benchmark but do not transfer to real
   solder-paste imagery without domain adaptation and real labelled data.
 - The generator models a handful of package types (QFP, chip resistors), not a

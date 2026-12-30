@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from ..settings import parse_with_config
-from .config import GenConfig, CLASS_NAMES
+from .config import CLASS_NAMES, GenConfig
 from .generator import BoardGenerator, Label
 
 SPLITS = ("train", "val", "test")

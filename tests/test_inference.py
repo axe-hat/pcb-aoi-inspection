@@ -1,4 +1,4 @@
-from pcb_aoi.inference import decide_verdict, SimulatedGpio, AuditLog, summarize
+from pcb_aoi.inference import AuditLog, SimulatedGpio, decide_verdict, summarize
 from pcb_aoi.inference.inspector import Detection, InspectionResult
 
 

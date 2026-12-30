@@ -6,7 +6,7 @@ import json
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from PIL import Image
@@ -45,14 +45,19 @@ def collect_images(folder: str | Path) -> list[Path]:
                   if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
 
 
+def load_model(path: str | Path):
+    """Load YOLO weights. Imported here, as Ultralytics pulls in torch."""
+    from ultralytics import YOLO
+    return YOLO(str(path))
+
+
 class Inspector:
     def __init__(self, model_path: str | None = None, conf: float = 0.35, model=None):
         """Load a YOLO weights file, or take an already-built model object."""
         if model is None:
             if not model_path:
                 raise ValueError("pass model_path or model")
-            from ultralytics import YOLO
-            model = YOLO(model_path)
+            model = load_model(model_path)
         self.model = model
         self.conf = conf
         # A model trained with its own class list knows its names better than we do.
@@ -78,7 +83,7 @@ class Inspector:
             verdict=decide_verdict(detections, self.conf),
             detections=detections,
             latency_ms=round(latency, 2),
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
         )
 
     def inspect_file(self, path: str | Path) -> InspectionResult:
@@ -91,7 +96,7 @@ class Inspector:
         except Exception as exc:
             return InspectionResult(
                 verdict="ERROR", error=f"{type(exc).__name__}: {exc}",
-                timestamp=datetime.now(timezone.utc).isoformat())
+                timestamp=datetime.now(UTC).isoformat())
 
 
 def inspect_batch(inspector: Inspector, paths, gpio, log):

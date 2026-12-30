@@ -10,7 +10,6 @@ import types
 from pathlib import Path
 
 import pytest
-
 from conftest import GroundTruthModel
 
 from pcb_aoi import DEFECT_CLASSES
@@ -51,15 +50,15 @@ def test_batch_cli_end_to_end(dataset, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == summary
     assert summary["error"] == 0
 
-    entries = [json.loads(l) for l in audit.read_text().splitlines()]
+    entries = [json.loads(line) for line in audit.read_text().splitlines()]
     assert [e["board_id"] for e in entries] == [p.stem for p in paths]
     for e in entries:
-        gt = [l for l in (labels / (e["board_id"] + ".txt")).read_text().splitlines() if l.strip()]
+        gt = [row for row in (labels / (e["board_id"] + ".txt")).read_text().splitlines() if row.strip()]
         assert e["defect_count"] == len(gt)
         assert e["verdict"] == ("FAIL" if gt else "PASS")
         assert all(d["defect"] in DEFECT_CLASSES for d in e["detections"])
         assert sorted(DEFECT_CLASSES.index(d["defect"]) for d in e["detections"]) == \
-            sorted(int(l.split()[0]) for l in gt)
+            sorted(int(row.split()[0]) for row in gt)
         for d in e["detections"]:
             x1, y1, x2, y2 = d["box"]
             assert 0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h

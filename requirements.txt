@@ -2,5 +2,5 @@ ultralytics>=8.3
 pillow>=10.0
 numpy>=1.24
 pyyaml>=6.0
-streamlit>=1.30
-pytest>=7.4
+streamlit>=1.52
+pytest>=8
