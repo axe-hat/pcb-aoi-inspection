@@ -1,9 +1,11 @@
 import json
 
+import numpy as np
 import pytest
 from conftest import GroundTruthModel
+from PIL import Image
 
-from pcb_aoi.evaluation import Board, iou, main, pick_threshold, run_split, score
+from pcb_aoi.evaluation import CONDITIONS, Board, iou, main, pick_threshold, run_split, score, wilson
 from pcb_aoi.inference.inspector import Detection, Inspector
 from pcb_aoi.synth.dataset import build_dataset
 
@@ -55,9 +57,27 @@ def test_threshold_prefers_no_escapes_then_sits_in_the_middle():
     boards = [board("bad", ["solder_bridge"], [("solder_bridge", 0.72, BOX)]),
               board("good", [], [("solder_bridge", 0.31, BOX)])]
     assert pick_threshold(boards) == 0.55  # 0.35 ... 0.70 all make no mistake
-    # An escape is worse than any number of false rejects.
+    # One escape outweighs a few false rejects ...
     boards.append(board("faint", ["solder_bridge"], [("solder_bridge", 0.12, BOX)]))
     assert pick_threshold(boards) <= 0.1
+    # ... but not any number of them, or a weak model would be told to reject everything.
+    boards += [board(f"good{i}", [], [("solder_bridge", 0.31, BOX)]) for i in range(15)]
+    assert pick_threshold(boards) == 0.55
+    assert pick_threshold(boards, escape_cost=100) <= 0.1
+
+
+def test_interval_shows_how_little_a_small_test_set_proves():
+    assert wilson(0, 26) == [0.0, 0.1287]
+    assert wilson(0, 1000)[1] < 0.004
+    assert wilson(0, 0) is None
+
+
+def test_conditions_keep_the_picture_usable():
+    img = Image.fromarray(np.random.default_rng(0).integers(60, 180, (64, 64, 3), dtype=np.uint8))
+    for name, change in CONDITIONS.items():
+        out = change(img)
+        assert out.size == img.size and out.mode == "RGB", name
+        assert not np.array_equal(np.array(out), np.array(img)), name
 
 
 class SplitModel:

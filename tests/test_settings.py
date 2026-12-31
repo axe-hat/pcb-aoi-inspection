@@ -75,7 +75,7 @@ def test_generator_cli_reports_bad_values(tmp_path, capsys):
     assert "too small" in capsys.readouterr().err
 
 
-def test_training_uses_shipped_config_no_flips_and_scores_the_test_split(tmp_path, monkeypatch, capsys):
+def test_training_uses_shipped_config_and_scores_the_test_split(tmp_path, monkeypatch, capsys):
     calls = {}
 
     class FakeYOLO:
@@ -99,7 +99,7 @@ def test_training_uses_shipped_config_no_flips_and_scores_the_test_split(tmp_pat
 
     assert calls["weights"] == "yolov8n.pt"
     assert calls["train"]["epochs"] == 2 and calls["train"]["imgsz"] == 512
-    assert calls["train"]["fliplr"] == calls["train"]["flipud"] == 0
+    assert calls["train"]["fliplr"] == calls["train"]["flipud"] == 0.5
     # Relative folders end up where the README says, not under runs/detect/.
     assert Path(calls["train"]["project"]) == tmp_path / "runs"
     assert calls["val"]["split"] == "test"

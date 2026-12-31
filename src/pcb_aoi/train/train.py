@@ -13,21 +13,22 @@ from pathlib import Path
 
 from ..settings import parse_with_config
 
-# Mirroring a board moves the pin-1 marker to another corner, and the corner is
-# all that tells a reversed part from a good one, so no flips.
-AUGMENTATION = {"fliplr": 0.0, "flipud": 0.0}
+# Mirroring is safe: a chip's pin-1 dot is judged against the dot printed on the board,
+# and both move together. (It wouldn't be if "good" meant one fixed corner.)
+AUGMENTATION = {"fliplr": 0.5, "flipud": 0.5}
 
 
 def train(data: str, model: str = "yolov8n.pt", epochs: int = 50,
           imgsz: int = 512, batch: int = 16, project: str = "runs",
-          name: str = "aoi", device=None, seed: int = 0) -> dict:
+          name: str = "aoi", device=None, seed: int = 0,
+          cache: bool = False) -> dict:
     from ultralytics import YOLO
 
     net = YOLO(model)
     # Absolute: Ultralytics puts a relative project under its own runs/detect folder.
     result = net.train(data=data, epochs=epochs, imgsz=imgsz, batch=batch,
                        project=str(Path(project).resolve()), name=name, device=device,
-                       seed=seed, verbose=False, **AUGMENTATION)
+                       seed=seed, cache="ram" if cache else False, verbose=False, **AUGMENTATION)
 
     save_dir = Path(result.save_dir)
     test = net.val(data=data, split="test", imgsz=imgsz, device=device,
@@ -58,11 +59,13 @@ def main(argv=None):
     p.add_argument("--name", default="aoi")
     p.add_argument("--device", default=None)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--cache", action="store_true",
+                   help="keep the images in memory: faster, about 1.2 GB per 1000 boards")
     args = parse_with_config(p, "train", argv)
 
     metrics = train(args.data, model=args.model, epochs=args.epochs,
                     imgsz=args.imgsz, batch=args.batch, project=args.project,
-                    name=args.name, device=args.device, seed=args.seed)
+                    name=args.name, device=args.device, seed=args.seed, cache=args.cache)
     print(json.dumps(metrics, indent=2))
 
 

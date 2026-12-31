@@ -25,9 +25,29 @@ checkout with nothing but a seed.
 | id | class | what it looks like |
 |----|-------|--------------------|
 | 0 | `missing_component` | land pattern present, no part placed |
-| 1 | `misaligned_component` | part tilted 4–15° or shifted 4–6 px off its pads; the label follows the part |
-| 2 | `solder_bridge` | solder blob shorting two adjacent pins |
-| 3 | `wrong_polarity` | pin-1 marker on the wrong corner |
+| 1 | `misaligned_component` | part tilted 5–15° (small parts 10–15°) or shifted 5–8 px; the box follows the part |
+| 2 | `solder_bridge` | solder joining two or three neighbouring pins, on any side |
+| 3 | `wrong_polarity` | the chip's pin-1 dot isn't at the dot printed on the board; the box marks the chip's dot |
+
+## The boards
+
+A detector learns whatever makes its training pictures easy. In the first version of this
+project every board had the same layout, colour and light, and the result looked perfect
+(mAP50 1.0) for the wrong reason: a few fixed pixel rules with no learning caught 97% of
+the bad boards, and turning the camera by 3° made the detector reject every good one. So
+now each board gets its own
+
+- solder-mask colour (six, plus purple, which is kept out of training as a test),
+- layout: one to three chips and up to three rows of resistors or capacitors, of varying
+  size and direction, over random traces and vias,
+- placement tolerance: good parts are also slightly off (up to 1.5° and 1.5 px), so the
+  detector has to learn how much is too much,
+- camera: up to 5° of rotation, zoom, shift and perspective,
+- light and sensor: brightness, uneven light, colour cast, blur, noise, JPEG.
+
+What makes something a defect is always visible on the board itself. Polarity is judged
+against the dot printed on the board, as an inspector would, so a board may lie any way
+round. `--camera 0` gives flat scans and `--masks` picks the colours.
 
 ## Pipeline
 
@@ -52,7 +72,7 @@ seed ─▶ BoardGenerator ─▶ synthetic board + defect boxes
 
 ```
 src/pcb_aoi/
-  synth/       procedural board generator + YOLO dataset writer
+  synth/       procedural board generator, camera model, YOLO dataset writer
   train/       ultralytics training wrapper, writes metrics.json
   inference/   inspector, verdict logic, GPIO reject signal, audit log
   evaluation.py  escape and false-reject rates, threshold picking
@@ -72,7 +92,7 @@ pip install -e ".[dev]"
 Training uses `ultralytics`, which pulls in torch. On a CUDA box it will use the
 GPU automatically; pass `--device cpu` to force CPU.
 
-Installing the package puts three console scripts on your path:
+Installing the package puts four console scripts on your path:
 
 | command | does |
 |---------|------|
@@ -86,11 +106,12 @@ Installing the package puts three console scripts on your path:
 Generate a dataset:
 
 ```bash
-pcb-aoi-gen --out dataset --count 500 --seed 0
+pcb-aoi-gen --config configs/default.yaml --out dataset
 ```
 
-All three commands take `--config configs/default.yaml`: each reads its own section
-of the file, and flags on the command line win. An unknown key is an error.
+That is 2000 boards, drawn by several processes in about a minute. All four commands
+take `--config configs/default.yaml`: each reads its own section of the file, and flags on
+the command line win. An unknown key is an error.
 
 The writer lays out a standard YOLO tree and a `data.yaml` pointing at it:
 
@@ -107,27 +128,29 @@ Train:
 pcb-aoi-train --config configs/default.yaml --data dataset/data.yaml
 ```
 
-Weights go to `runs/aoi/weights/best.pt` (`--project`/`--name` change that). Flip
-augmentation is off, because mirroring a board turns a correct pin-1 corner into a
-wrong one. Training drops a `metrics.json` next to the run so downstream tooling reads real
-numbers instead of hand-copied ones. They are measured on the test split, which
-neither training nor the choice of `best.pt` has seen:
+Weights go to `runs/aoi/weights/best.pt` (`--project`/`--name` change that). `--cache`
+keeps the images in memory, which helps on a CPU. Training drops a `metrics.json` next to
+the run so downstream tooling reads real numbers instead of hand-copied ones. They are
+measured on the test split, which neither training nor the choice of `best.pt` has seen:
 
 ```json
 {
   "model": "yolov8n.pt",
-  "epochs": 25,
-  "imgsz": 384,
+  "epochs": 30,
+  "imgsz": 512,
   "seed": 0,
   "split": "test",
   "map50": 1.0,
-  "map50_95": 0.9397,
-  "speed_ms": { "preprocess": 0.432, "inference": 24.888, "loss": 0.0, "postprocess": 0.327 },
+  "map50_95": 0.8331,
+  "speed_ms": {
+    "preprocess": 0.322,
+    "inference": 22.373,
+    "loss": 0.0,
+    "postprocess": 0.191
+  },
   "weights": "runs/aoi/weights/best.pt"
 }
 ```
-
-(400 boards, `--epochs 25 --imgsz 384`, on a laptop CPU.)
 
 Evaluate. mAP scores boxes; a line cares how many bad boards get through (escapes) and
 how many good ones are thrown out (false rejects). `--tune` picks the confidence
@@ -137,9 +160,43 @@ threshold on the val split, and the report is always on a different split:
 pcb-aoi-eval --model runs/aoi/weights/best.pt --data dataset/data.yaml --tune --out eval.json
 ```
 
-The model above, on its 40 test boards: threshold 0.45, 0 of 26 defective boards
-escaped and 0 of 14 good boards were rejected. `--max-escape-rate 0.01` turns this into
-a release gate (exit code 1 when exceeded).
+`--robustness` repeats the test with the pictures changed: darker, out of focus, noisier,
+rotated and so on. `--max-escape-rate 0.01` turns the command into a release gate (exit code
+1 when exceeded). Rates come with a 95% interval, because small test sets prove little: 0
+escapes in 26 boards still allows a true rate of 13%.
+
+The model above, with the threshold 0.15 that `--tune` chose on the validation split, on
+boards generated afterwards with other seeds (95% intervals in brackets):
+
+| Boards | Defective boards passed | Good boards rejected |
+|---|---|---|
+| 800 new boards (`--seed 1`) | 2 of 488 (0.4%; 0.1–1.5%) | 4 of 312 (1.3%; 0.5–3.2%) |
+| 320 purple boards, a colour it never saw | 0 of 194 (0.0%; 0.0–1.9%) | 1 of 126 (0.8%; 0.1–4.4%) |
+
+| Defect, on the 800 boards | Precision | Recall |
+|---|---|---|
+| `misaligned_component` | 97.3% | 96.8% |
+| `missing_component` | 98.3% | 99.4% |
+| `solder_bridge` | 100.0% | 99.4% |
+| `wrong_polarity` | 98.9% | 100.0% |
+
+The same 800 boards with the picture changed (`--robustness`):
+
+| Change | Defective boards passed | Good boards rejected |
+|---|---|---|
+| darker | 0.6% | 1.3% |
+| brighter | 0.6% | 1.6% |
+| uneven light | 0.6% | 1.0% |
+| out of focus | 0.4% | 1.9% |
+| sensor noise | 0.4% | 8.3% |
+| warm light | 0.6% | 1.9% |
+| upside down | 0.4% | 1.3% |
+| quarter turn | 0.4% | 2.9% |
+| rotated 4 degrees | 0.8% | 13.5% |
+
+The weak spots are noise and rotation: turned 4° beyond what the camera model already does,
+about one good board in seven is rejected. Fix the board's position, or widen the rotation
+in `synth/camera.py` and train again.
 
 Batch inspect a folder (`.png`, `.jpg`, `.jpeg`, `.bmp`, any case) and print the yield summary.
 A missing or empty folder is rejected before the model loads. An image that can't be
@@ -149,22 +206,22 @@ of the batch carries on. `--strict` exits with 1 unless every board passed:
 ```bash
 pcb-aoi-inspect --model runs/aoi/weights/best.pt \
                 --batch dataset/images/test \
-                --audit audit.jsonl --conf 0.35
+                --audit audit.jsonl --conf 0.15
 ```
 
 ```
 {
-  "total": 40,
-  "pass": 14,
-  "fail": 26,
+  "total": 200,
+  "pass": 72,
+  "fail": 128,
   "error": 0,
-  "yield_pct": 35.0,
-  "avg_latency_ms": 55.41,
+  "yield_pct": 36.0,
+  "avg_latency_ms": 27.52,
   "defects": {
-    "misaligned_component": 11,
-    "missing_component": 11,
-    "solder_bridge": 11,
-    "wrong_polarity": 8
+    "solder_bridge": 49,
+    "wrong_polarity": 47,
+    "missing_component": 43,
+    "misaligned_component": 39
   }
 }
 ```
@@ -223,7 +280,7 @@ pytest
 The suite needs no weights or GPU: a stand-in detector returns the generator's own
 labels, and everything around it runs for real, including the CLI, the Raspberry Pi
 backend (stubbed library) and the Streamlit dashboard. To run the README's commands with
-a model that is really trained (about a minute or two on a CPU, downloads `yolov8n.pt`):
+a model that is really trained (about five minutes on a CPU, downloads `yolov8n.pt`):
 
 ```bash
 PCB_REAL_E2E=1 pytest tests/test_real_model.py
@@ -233,10 +290,11 @@ CI runs both, plus `ruff check .`.
 
 ## Caveats
 
-- Metrics come from synthetic boards where defects are drawn deterministically,
-  so a detector can separate them cleanly (mAP50 1.0 after 25 epochs on a
-  small set). Numbers are honest for this benchmark but do not transfer to real
-  solder-paste imagery without domain adaptation and real labelled data.
+- All boards are drawn, in training and in testing. The results show that the detector
+  copes with new layouts, colours and camera settings **of this generator**. They say
+  nothing about photos of real boards, which have solder joints, reflections, markings and
+  clutter that aren't modelled. For those you would need real labelled images, at least to
+  test on.
 - The generator models a handful of package types (QFP, chip resistors), not a
   full component library, and four defect classes, not the long tail a real line
   sees.

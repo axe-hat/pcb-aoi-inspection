@@ -1,14 +1,15 @@
 # Settings for the command-line tools: pass --config configs/default.yaml.
 # Each command reads its own section; flags on the command line win.
 dataset:
-  count: 500
+  count: 2000
   seed: 0
   defect_free_ratio: 0.4
+  camera: 1.0
   split: [0.8, 0.1, 0.1]
 
 train:
   model: yolov8n.pt
-  epochs: 50
+  epochs: 30
   imgsz: 512
   batch: 16
 

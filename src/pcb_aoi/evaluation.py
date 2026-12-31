@@ -4,16 +4,22 @@ mAP says how well boxes are found. A line cares about two other numbers: the
 escape rate (defective boards let through) and the false-reject rate (good
 boards thrown out). Both depend on the confidence threshold, so this can also
 pick one. It is picked on val and reported on test, never on the same boards.
+
+A good score on boards like the training ones says little about a camera that is
+mounted slightly differently, so --robustness repeats the test with the pictures
+changed in ways a real station would change them.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import yaml
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from .inference.inspector import Detection, Inspector, collect_images, decide_verdict
 from .settings import parse_with_config
@@ -58,8 +64,38 @@ def load_dataset(data_yaml: str | Path) -> tuple[Path, dict]:
     return root, data
 
 
-def run_split(inspector: Inspector, data_yaml: str | Path, split: str) -> list[Board]:
-    """Run the detector over one split, keeping every detection it returns."""
+def _scale(img: Image.Image, gain) -> Image.Image:
+    arr = np.asarray(img).astype(np.float32) * gain
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+
+def _noise(img: Image.Image, sigma: float) -> Image.Image:
+    arr = np.asarray(img).astype(np.float32)
+    arr += np.random.default_rng(0).normal(0, sigma, arr.shape)
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+
+# None of these moves a board by enough to change its verdict, so a good detector
+# scores the same. They go on top of whatever the dataset already contains.
+CONDITIONS = {
+    "darker": lambda img: _scale(img, 0.6),
+    "brighter": lambda img: _scale(img, 1.4),
+    "uneven light": lambda img: _scale(img, np.linspace(0.5, 1.5, img.width)[None, :, None]),
+    "out of focus": lambda img: img.filter(ImageFilter.GaussianBlur(1.5)),
+    "sensor noise": lambda img: _noise(img, 20),
+    "warm light": lambda img: _scale(img, np.array([1.2, 1.0, 0.75])),
+    "upside down": lambda img: img.transpose(Image.Transpose.ROTATE_180),
+    "quarter turn": lambda img: img.transpose(Image.Transpose.ROTATE_90),
+    "rotated 4 degrees": lambda img: img.rotate(4, resample=Image.Resampling.BICUBIC),
+}
+
+
+def run_split(inspector: Inspector, data_yaml: str | Path, split: str, change=None) -> list[Board]:
+    """Run the detector over one split, keeping every detection it returns.
+
+    ``change`` alters each picture first. Boxes are then no longer comparable, so only
+    the board-level rates of such a run mean anything.
+    """
     root, data = load_dataset(data_yaml)
     names = data["names"]
     names = [names[k] for k in sorted(names)] if isinstance(names, dict) else names
@@ -74,13 +110,26 @@ def run_split(inspector: Inspector, data_yaml: str | Path, split: str) -> list[B
             raise ValueError(f"no label file for {path.name}: {labels}")
         with Image.open(path) as img:
             width, height = img.size
+            picture = change(img.convert("RGB")) if change else str(path)
         boards.append(Board(path.stem, read_labels(labels, width, height, names),
-                            inspector.inspect(str(path)).detections))
+                            inspector.inspect(picture).detections))
     return boards
 
 
 def _rate(part: int, whole: int) -> float | None:
     return round(part / whole, 4) if whole else None
+
+
+def wilson(part: int, whole: int) -> list[float] | None:
+    """95% interval of a rate. 0 escapes in 26 boards still allows a true rate of 13%."""
+    if not whole:
+        return None
+    z = 1.96
+    p, n = part / whole, whole
+    centre = p + z * z / (2 * n)
+    margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    low, high = ((centre + s * margin) / (1 + z * z / n) for s in (-1, 1))
+    return [round(max(0.0, low), 4), round(min(1.0, high), 4)]
 
 
 def score(boards: list[Board], conf: float, min_iou: float = 0.5) -> dict:
@@ -113,8 +162,10 @@ def score(boards: list[Board], conf: float, min_iou: float = 0.5) -> dict:
         "defective": len(defective),
         "escapes": len(escapes),
         "escape_rate": _rate(len(escapes), len(defective)),
+        "escape_rate_95ci": wilson(len(escapes), len(defective)),
         "false_rejects": len(rejects),
         "false_reject_rate": _rate(len(rejects), len(good)),
+        "false_reject_rate_95ci": wilson(len(rejects), len(good)),
         "escaped_boards": escapes,
         "falsely_rejected_boards": rejects,
         "defects": {
@@ -125,16 +176,17 @@ def score(boards: list[Board], conf: float, min_iou: float = 0.5) -> dict:
     }
 
 
-def pick_threshold(boards: list[Board], thresholds=THRESHOLDS) -> float:
-    """Threshold with the fewest escapes, then the fewest false rejects.
+def pick_threshold(boards: list[Board], escape_cost: float = 10, thresholds=THRESHOLDS) -> float:
+    """Threshold with the lowest total cost of mistakes.
 
-    An escape reaches the customer and a false reject costs a second look, so
-    escapes come first. Among equally good thresholds the middle one is taken,
-    as it has the most room before either kind of mistake appears.
+    An escape reaches the customer and a false reject costs a second look, so one
+    escape counts as ``escape_cost`` false rejects. Putting escapes first at any price
+    would favour a threshold that rejects every board. Among equally good thresholds
+    the middle one is taken, as it has the most room before either mistake appears.
     """
     def mistakes(conf):
         s = score(boards, conf)
-        return s["escapes"], s["false_rejects"]
+        return s["escapes"] * escape_cost + s["false_rejects"]
 
     results = {conf: mistakes(conf) for conf in thresholds}
     best = min(results.values())
@@ -150,6 +202,10 @@ def main(argv=None, model=None):
     p.add_argument("--conf", type=float, default=0.35)
     p.add_argument("--tune", action="store_true",
                    help="pick the threshold on the val split instead of using --conf")
+    p.add_argument("--escape-cost", type=float, default=10,
+                   help="with --tune: how many false rejects one escape is worth")
+    p.add_argument("--robustness", action="store_true",
+                   help="also score the split under changed light, focus, noise and orientation")
     p.add_argument("--out", help="also write the report to this JSON file")
     p.add_argument("--max-escape-rate", type=float,
                    help="exit with 1 if more defective boards than this share get through")
@@ -164,9 +220,17 @@ def main(argv=None, model=None):
     # Keep weak detections too: scoring applies the threshold afterwards.
     inspector = Inspector(args.model, conf=min(THRESHOLDS[0], args.conf), model=model)
     try:
-        conf = pick_threshold(run_split(inspector, args.data, "val")) if args.tune else args.conf
+        conf = args.conf
+        if args.tune:
+            conf = pick_threshold(run_split(inspector, args.data, "val"), args.escape_cost)
         report = {"split": args.split, "tuned_on": "val" if args.tune else None,
                   **score(run_split(inspector, args.data, args.split), conf)}
+        if args.robustness:
+            keys = ("escape_rate", "false_reject_rate")
+            report["robustness"] = {}
+            for name, change in CONDITIONS.items():
+                result = score(run_split(inspector, args.data, args.split, change), conf)
+                report["robustness"][name] = {k: result[k] for k in keys}
     except ValueError as exc:
         p.error(str(exc))
 
